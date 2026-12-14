@@ -1,0 +1,18 @@
+# Production on Coolify (coolify.smnb.fr). See docs/deployment.md.
+# - Coolify's Traefik terminates HTTPS for the domain assigned to the `web` service:
+#   enter it as https://boardo.app:3000 so Traefik forwards to the Nitro port.
+# - NUXT_RESEND_API_KEY and NUXT_CONTACT_EMAIL_FROM are set in Coolify's environment variables
+#   (runtime only: Nuxt reads NUXT_* when the server starts, not at build).
+services:
+    web:
+        build: .
+        restart: unless-stopped
+        environment:
+            NUXT_RESEND_API_KEY: ${NUXT_RESEND_API_KEY:?}
+            NUXT_CONTACT_EMAIL_FROM: ${NUXT_CONTACT_EMAIL_FROM:?}
+        healthcheck:
+            test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3000/fr').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 10s

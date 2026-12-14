@@ -1,60 +1,64 @@
-name: Build And Deploy
+name: Build and deploy
 
 on:
-  # Runs on pushes targeting the default branch
   push:
-    branches: ["main"]
+    branches: [main]
+  pull_request:
 
-env:
-  ENV: production
-  NUXT_RESEND_API_KEY: ${{ secrets.RESEND_API_KEY}}
-  NUXT_CONTACT_EMAIL_FROM: ${{ secrets.RESEND_EMAIL}}
+permissions:
+  contents: read
 
 jobs:
-  build:
+  image:
     runs-on: ubuntu-latest
-
     steps:
-      - name: checkout
-        uses: actions/checkout@v4
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          version: 11.13.1
+          persist-credentials: false
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - name: Build the production image
+        run: docker build --tag boardo-web:ci .
+
+      - name: Smoke test the image
+        run: |
+          docker run --detach --name web --publish 3000:3000 boardo-web:ci
+          curl --fail --silent --show-error --retry 15 --retry-delay 1 --retry-all-errors \
+            --output /dev/null http://127.0.0.1:3000/fr
+          curl --fail --silent --show-error --output /dev/null http://127.0.0.1:3000/en
+          curl --fail --silent --show-error http://127.0.0.1:3000/sitemap.xml | grep --quiet '<urlset'
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:3000/)" = 302
+
+      - name: Container logs
+        if: failure()
+        run: docker logs web
+
+  deployment-script:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 22
-          cache: pnpm
+          persist-credentials: false
+      - run: bash -n scripts/deploy-coolify.sh
+      - run: shellcheck scripts/deploy-coolify.sh
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Build
-        run: pnpm run build
-
-      - name: Copy repository contents via scp
-        uses: appleboy/scp-action@master
+  deploy:
+    needs: [image, deployment-script]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    concurrency:
+      group: boardo-web-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          host: ${{ secrets.HOST }}
-          username: ${{ secrets.USERNAME }}
-          port: ${{ secrets.PORT }}
-          key: ${{ secrets.SSHKEY }}
-          source: ".output/public, .output/server, .output/nitro.json"
-          target: ${{ secrets.TARGET }}
-
-      - name: Executing remote command
-        uses: appleboy/ssh-action@master
-        with:
-          host: ${{ secrets.HOST }}
-          USERNAME: ${{ secrets.USERNAME }}
-          PORT: ${{ secrets.PORT }}
-          KEY: ${{ secrets.SSHKEY }}
-          script: |
-            cd ${{secrets.TARGET}}
-            rm -r public
-            rm -r server
-            mv -f .output/* .
-            curl -X POST --basic --user "${{ secrets.AD_API_KEY }} account=${{ secrets.USERNAME }}:" https://api.alwaysdata.com/v1/site/${{ secrets.AD_SITE_ID }}/restart/
+          persist-credentials: false
+      - name: Deploy the built commit with Coolify
+        run: bash scripts/deploy-coolify.sh
+        env:
+          COOLIFY_URL: ${{ vars.COOLIFY_URL }}
+          COOLIFY_APP_UUID: ${{ vars.COOLIFY_APP_UUID }}
+          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+          DEPLOY_HEALTH_URL: ${{ vars.DEPLOY_HEALTH_URL }}
+          GITHUB_TOKEN: ${{ github.token }}

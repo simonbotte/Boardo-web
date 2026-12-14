@@ -1,0 +1,17 @@
+.git
+.github
+.env
+.env.*
+!.env.example
+node_modules
+.nuxt
+.output
+.data
+.nitro
+.cache
+dist
+docs
+*.log
+.DS_Store
+.idea
+.fleet
